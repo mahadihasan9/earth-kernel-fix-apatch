@@ -2,11 +2,11 @@
 # Packs the built kernel into an AnyKernel3 zip (kernel only, no boot image).
 #
 # This is the *optional* package for non-APatch setups and lives in
-# output/anykernel3/ so the variant folders (main/, apatch/, docker/) stay
-# the simple "image + zip" sets.
+# output/anykernel3/ so the variant folders (main/, apatch/, droidspaces/)
+# stay the simple "image + zip" sets.
 #
-#   PREFIX=02-apatch scripts/make-zip.sh  -> output/anykernel3/02-apatch-anykernel3.zip
-#   PREFIX=03-docker scripts/make-zip.sh  -> output/anykernel3/03-docker-anykernel3.zip
+#   PREFIX=02-apatch scripts/make-zip.sh       -> output/anykernel3/02-apatch-anykernel3.zip
+#   PREFIX=03-droidspaces scripts/make-zip.sh  -> output/anykernel3/03-droidspaces-anykernel3.zip
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

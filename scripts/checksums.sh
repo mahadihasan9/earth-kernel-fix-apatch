@@ -3,9 +3,9 @@
 #
 # One file only, and every line starts with a self-explanatory path:
 #
-#   <hash>  main/01-stock-boot.img       stock / rollback
-#   <hash>  apatch/02-apatch-boot.img    standard (patch with APatch)
-#   <hash>  docker/03-docker-boot.img    Docker variant (patch with APatch)
+#   <hash>  main/01-stock-boot.img             stock / rollback
+#   <hash>  apatch/02-apatch-boot.img          standard (patch with APatch)
+#   <hash>  droidspaces/03-droidspaces-boot.img  Droidspaces variant (patch with APatch)
 #   ... plus the matching .zip files and anykernel3/*.zip
 #
 # Verify everything with:  (cd output && sha256sum -c SHA256SUMS.txt)
@@ -19,7 +19,7 @@ FILES=()
 for f in \
 	main/01-stock-boot.img main/01-stock-boot.zip \
 	apatch/02-apatch-boot.img apatch/02-apatch-boot.zip \
-	docker/03-docker-boot.img docker/03-docker-boot.zip
+	droidspaces/03-droidspaces-boot.img droidspaces/03-droidspaces-boot.zip
 do
 	[[ -f "$f" ]] && FILES+=("$f")
 done

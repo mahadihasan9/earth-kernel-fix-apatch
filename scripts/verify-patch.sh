@@ -63,6 +63,11 @@ set -e
 
 echo "== result"
 if [[ "$rc" -ne 0 ]]; then
+  if grep -q 'CPU ISA level is lower than required' "$TMP/patch.log"; then
+    echo "HINT: this kptools binary needs x86-64-v3 (AVX2/BMI2)." >&2
+    echo "      Use the 0.13.8 release (x86-64-baseline) or a newer CPU;" >&2
+    echo "      see tools/README.md." >&2
+  fi
   echo "FAIL: kptools exited $rc" >&2
   exit "$rc"
 fi

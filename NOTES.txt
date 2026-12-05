@@ -16,8 +16,8 @@
 
  Two kernel variants can be produced from the same source (section 13):
    standard       configs/apatch.fragment                  -> out/,  output/apatch/02-apatch-boot.img
-   docker         + configs/docker.fragment                -> out-docker/,
-                  output/docker/03-docker-boot.img  (native dockerd on the device)
+   droidspaces    + configs/droidspaces.fragment           -> out-droidspaces/,
+                  output/droidspaces/03-droidspaces-boot.img  (containers on the device)
  The standard image deliberately stays without the container options.
 
  CI: .github/workflows/build.yml builds both variants in Docker (section 14).
@@ -231,9 +231,9 @@
       and boot.img (the enclosed file is always named boot.img)
 
  Output layout: output/main/ (01-stock), output/apatch/ (02-apatch) and
- output/docker/ (03-docker); each folder is one image plus one zip with the
- same base name.  Checksums go to a single SHA256SUMS.txt, and every line
- carries the full path.
+ output/droidspaces/ (03-droidspaces); each folder is one image plus one zip
+ with the same base name.  Checksums go to a single SHA256SUMS.txt, and every
+ line carries the full path.
 
  The update-binary in the full-image zip finds the active A/B slot
  (ro.boot.slot_suffix, then ro.boot.slot, then /proc/cmdline), resolves
@@ -279,7 +279,7 @@
    adb reboot bootloader      fastboot
 
    adb sideload output/apatch/02-apatch-boot.zip
-                              (or output/docker/03-docker-boot.zip)
+                              (or output/droidspaces/03-droidspaces-boot.zip)
    fastboot flash boot_a <image>; fastboot flash boot_b <image>; fastboot reboot
 
  Rollback: flash output/main/01-stock-boot.img to boot_a and boot_b, or
@@ -311,10 +311,9 @@
  [ ] scripts/verify-patch.sh              -> "OK: kernel is APatch/KernelPatch patchable"
  [ ] scripts/finalize.sh                  -> main/ + apatch/ img+zip + SHA256SUMS.txt
  [ ] output/SHA256SUMS.txt lists every delivered file by name
- [ ] (docker variant) OUT=out-docker ./build.sh defconfig configs/apatch.fragment configs/docker.fragment
- [ ] (docker variant) scripts/build-docker-variant.sh   -> output/docker/ img+zip
- [ ] (on the phone)   scripts/termux-dockerd.sh doctor    -> all kernel features ok
- [ ] (on the phone)   scripts/termux-dockerd.sh start     -> docker info works
+ [ ] (droidspaces variant) OUT=out-droidspaces ./build.sh defconfig configs/apatch.fragment configs/droidspaces.fragment
+ [ ] (droidspaces variant) scripts/build-droidspaces-variant.sh   -> output/droidspaces/ img+zip
+ [ ] (on the phone)   Droidspaces app -> Settings -> Requirements -> Check Requirements
  [ ] repacker self-test still byte-identical with the stock kernel
  [ ] strings out/arch/arm64/boot/Image | grep "Linux version"   (sanity)
  [ ] grep -ri kernelsu --include='*.c' --include='*.h' . | head  (must be empty)
@@ -333,115 +332,125 @@
    this toolkit only replaces the kernel.
 
 
-13. Optional Docker-enabled variant (native dockerd, no chroot)
+13. Optional Droidspaces variant (native containers, no proot/chroot)
 --------------------------------------------------------------------------------
- Why a separate image: running dockerd natively on the phone (Termux + root,
- no proot/chroot) needs kernel features the stock LineageOS config leaves off:
- namespaces, most cgroup controllers, overlayfs upperdirs, and veth/bridge with
- iptables NAT.  Putting those into the normal kernel would grow the attack
- surface for everyone, so they live in their own fragment and their own boot
- image.  The standard image in output/apatch/02-apatch-boot.img does NOT get them.
+ Why a separate image: Droidspaces (Droidspaces-OSS) runs a full Linux
+ userspace natively on the phone (root, no proot/chroot).  It needs kernel
+ features the stock LineageOS config leaves off: PID/UTS/IPC/net/user
+ namespaces, most cgroup controllers, devtmpfs, overlayfs upperdirs, tmpfs
+ xattr/ACL, and veth/bridge with netfilter NAT.  Putting those into the normal
+ kernel would grow the attack surface for everyone, so they live in their own
+ fragment and their own boot image.  The standard image in
+ output/apatch/02-apatch-boot.img does NOT get them.
+
+ Documentation
+   https://github.com/ravindu644/Droidspaces-OSS/blob/main/Documentation/Kernel-Configuration.md
 
  Files
-   configs/docker.fragment          48 "=y" options: namespaces, cgroup
-                                    controllers, overlayfs, veth/bridge/vxlan/
-                                    macvlan/ipvlan, netfilter NAT, mqueue,
-                                    keys, seccomp, netlink diag
-   scripts/build-docker-variant.sh  configure + build + repack + zip for the
-                                    variant; writes only to out-docker/ and to
-                                    the files in output/docker/
+   configs/droidspaces.fragment          Droidspaces non-GKI required options
+                                         (namespaces, cgroups, devtmpfs,
+                                         overlayfs, tmpfs xattr/acl, firmware
+                                         loader, veth/bridge/netfilter NAT,
+                                         macvlan) plus the optional UFW/
+                                         Fail2Ban netfilter set
+   patches/0002-droidspaces-cgroup-prefix.patch
+                                         non-GKI cgroup NOPREFIX link fix from
+                                         the Droidspaces documentation; already
+                                         applied to android_kernel_xiaomi_earth/
+   scripts/build-droidspaces-variant.sh  configure + build + repack + zip for
+                                         the variant; writes only to
+                                         out-droidspaces/ and to the files in
+                                         output/droidspaces/
 
  Build
-   scripts/build-docker-variant.sh                       full run
-   SKIP_BUILD=1 scripts/build-docker-variant.sh          package an existing build
-   TEMPLATE=/path/to/stock-boot.img scripts/build-docker-variant.sh
+   scripts/build-droidspaces-variant.sh                       full run
+   SKIP_BUILD=1 scripts/build-droidspaces-variant.sh          package an existing build
+   TEMPLATE=/path/to/stock-boot.img scripts/build-droidspaces-variant.sh
  or step by step:
-   OUT=out-docker ./build.sh defconfig configs/apatch.fragment configs/docker.fragment
-   OUT=out-docker ./build.sh build Image.gz
+   OUT=out-droidspaces ./build.sh defconfig configs/apatch.fragment configs/droidspaces.fragment
+   OUT=out-droidspaces ./build.sh build Image.gz
 
- Outputs (the docker/ folder, nothing overwritten)
-   output/docker/03-docker-boot.img                     boot image (APatch-patchable)
-   output/docker/03-docker-boot.zip                     sideload zip (full image)
-   output/anykernel3/03-docker-anykernel3-<stamp>.zip   kernel only (optional)
-   output/SHA256SUMS.txt                                regenerated for all files
- out-docker/ is the variant build tree and is gitignored.  Deleting it only
- throws away the variant's incremental state; out/ and the release files of the
- normal kernel are untouched.
+ Outputs (the droidspaces/ folder, nothing overwritten)
+   output/droidspaces/03-droidspaces-boot.img                 boot image (APatch-patchable)
+   output/droidspaces/03-droidspaces-boot.zip                 sideload zip (full image)
+   output/anykernel3/03-droidspaces-anykernel3-<stamp>.zip    kernel only (optional)
+   output/SHA256SUMS.txt                                      regenerated for all files
+ out-droidspaces/ is the variant build tree and is gitignored.  Deleting it
+ only throws away the variant's incremental state; out/ and the release files
+ of the normal kernel are untouched.
 
- Config check done while writing this
- (OUT=out-docker ./build.sh defconfig configs/apatch.fragment configs/docker.fragment):
-   - 48/48 fragment symbols end up "=y" after olddefconfig
+ Documentation patches
+   - 01.fix_kernel_panic_in_xt_qtaguid.patch: not needed, this tree has no
+     net/netfilter/xt_qtaguid.c
+   - 02.fix_restore cgroup file prefix handling: applied as
+     patches/0002-droidspaces-cgroup-prefix.patch (kernel/cgroup/cgroup.c,
+     cgroup_add_file -> kernfs_create_link for the prefixed name when the root
+     has CGRP_ROOT_NOPREFIX)
+
+ Symbols from the documentation that do not exist in this 4.19 vendor tree
+ (left as comments in the fragment instead of being silently dropped):
+   CONFIG_FW_LOADER_COMPRESS              not in this tree
+   CONFIG_NETFILTER_XT_TARGET_MASQUERADE  this tree uses IP_NF_TARGET_MASQUERADE
+   CONFIG_NF_CONNTRACK_NETLINK            this tree uses NF_CT_NETLINK (=y already)
+   CONFIG_NF_CONNTRACK_IPV4 / _IPV6       removed before 4.19; NF_CONNTRACK covers both
+   CONFIG_IP_NF_TARGET_ULOG               removed before 4.19
+   CONFIG_ANDROID_PARANOID_NETWORK        absent, nothing to turn off
+
+ Config check (OUT=out-droidspaces ./build.sh defconfig
+               configs/apatch.fragment configs/droidspaces.fragment):
+   - every "=y" symbol in configs/droidspaces.fragment is "=y" after
+     olddefconfig (scripts/build-droidspaces-variant.sh enforces this)
    - CONFIG_KALLSYMS, KALLSYMS_ALL, DEBUG_KERNEL stay "=y"
    - CONFIG_RANDOMIZE_BASE stays off, so kptools can still patch the image
    - the only warnings are the vendor ones that also show up on the standard
      build (MTK_SECURE_MEM_SUPPORT, MTK_CACHE_PARITY_CHECK unmet deps)
 
- Full variant build (2026-11-17, same GCC 11 image)
+ APatch ordering is unchanged: patch output/droidspaces/03-droidspaces-boot.img
+ with APatch, then flash the patched image (fastboot, or put it into
+ output/droidspaces/03-droidspaces-boot.zip as boot.img).  Both fragments are
+ merged, so the Droidspaces image keeps the kallsyms/non-PIE requirements.
+
+ On the phone
+   - install the Droidspaces app/CLI (Droidspaces-OSS), then run
+     Settings -> Requirements -> Check Requirements; everything under
+     [MUST HAVE] and [RECOMMENDED] should pass
+   - Android mounts cgroup v1 on this vendor tree; systemd 258+ needs the
+     droidspaces-backports patches listed in the documentation
+   - the New mount API (fsopen) arrived in 5.2, so systemd 259+ uses fallbacks
+     (Droidspaces handles this)
+   - --cpus / --pids-limit need CONFIG_CFS_BANDWIDTH / CONFIG_CGROUP_PIDS,
+     which this fragment enables (those are kABI-breaking only on GKI; this is
+     a non-GKI kernel built from source)
+   - volatile mode uses overlayfs; NixOS needs the tmpfs xattr/ACL options
+
+ Verification (2026-12-06, same GCC 11 image)
    Linux version 4.19.325-cip136-st20 (gcc 11.4.0) #1 SMP PREEMPT
-   48/48 docker symbols "=y", APatch symbols unchanged
-   scripts/verify-patch.sh out-docker/arch/arm64/boot/Image tools/kptools-linux
-     -> OK: kernel is APatch/KernelPatch patchable (kptools 0.13.9 / kpimg d09)
-   sha256
-     4d3b6f0e38cb3a059cd92683c8edd99e06b132ca161d8f5f1ecbbafb21046831  docker/03-docker-boot.img
-     (the .zip hashes change with every repack; output/SHA256SUMS.txt is
-      authoritative and lists each file by name)
-   output/apatch/02-apatch-boot.img and the standard zips were byte-for-byte untouched
-   (mtime still 2026-11-15, sha256 e0cff4b5... unchanged)
+   every droidspaces fragment symbol "=y"; APatch symbols unchanged
+   scripts/verify-patch.sh out-droidspaces/arch/arm64/boot/Image
+     -> OK: kernel is APatch/KernelPatch patchable
+     (kptools 0.13.8 / kpimg d08.  The 0.13.9 Linux binary is built for
+      x86-64-v3 and refuses to start on older CPUs; the kernel-side result is
+      the same.  The phone still uses the APatch 0.13.9 app.)
+   output/SHA256SUMS.txt is authoritative; the two boot images are:
+     c20a375a7b64dfbfce6bc6e1dad0e8175584090ad6aa33008aa107d2b5ebf859  droidspaces/03-droidspaces-boot.img
+     45a66d73fe69701a33860337eea60d44c228125d4273c8dc61aeb77575bee31c  apatch/02-apatch-boot.img
+   the standard image has SYSVIPC/IPC_NS/CFS_BANDWIDTH/CGROUP_PIDS/DEVTMPFS/
+   NF_TABLES/MACVLAN off; the droidspaces image has them on
+   the AnyKernel3 zip for each variant was checked to contain that variant's
+   Image.gz (not the other one)
 
- Deliberately not set
-   CONFIG_CGROUP_HUGETLB            depends on HUGETLB_PAGE, disabled here
-   CONFIG_IP_VS*                    no IPVS code in this tree at all
-   CONFIG_ANDROID_PARANOID_NETWORK  symbol does not exist in this tree
-
- APatch ordering is unchanged: patch output/docker/03-docker-boot.img with
- APatch, then flash the patched image (fastboot, or put it into
- output/docker/03-docker-boot.zip as boot.img).  Both fragments are merged, so the Docker image keeps the
- kallsyms/non-PIE requirements.
-
- Runtime notes (kernel side only; not verified on the device)
-   - dockerd must see the cgroup v1 controllers; Android mounts parts of
-     /sys/fs/cgroup read-only, so the daemon usually needs cgroupfs writable
-     or a dedicated mount namespace
-   - overlay2 needs the upperdir on a filesystem that allows trusted xattrs;
-     if SELinux blocks it, the vfs storage driver works but is much slower
-   - iptables (legacy) needs the NAT/filter targets enabled above; Docker's own
-     check-config.sh is a good sanity check
-   - CONFIG_USER_NS is wanted for rootless mode and was already "=y" in the
-     vendor config
-
- Docker daemon on the device: scripts/termux-dockerd.sh
-   Host-side helper, no chroot and no proot.  It does not modify build.sh; it
-   prepares the daemon and exports DOCKER_HOST for the normal entry points.
-     doctor   read /proc/config.gz + /proc/cgroups, probe veth/bridge creation
-     setup    download the static Docker tarball for aarch64 (27.3.1) into
-              ~/.local/docker (docker, dockerd, containerd, runc)
-     start    dockerd via `su`, socket chmod 666, data-root outside the repo
-     stop     kill the daemon via its pidfile
-     status   docker info + state directories
-     image    docker build --network host (NAT-free containers still build)
-     build    exec ./build.sh "$@" with DOCKER_HOST already set
-     logs     tail ~/.local/share/dockerd.log
-   State is persistent and lives outside the repository:
-     ~/.local/docker/                 binaries
-     ~/.local/share/docker-data/      images/containers ("the volume")
-     ~/.local/share/dockerd.log       daemon log
-     $PREFIX/var/run/docker.sock      socket (666 for the Termux user)
-   Defaults: storage driver vfs (overlay2 usually blocked by SELinux labels);
-   NAT disabled when no iptables binary is found.  Override with
-   DOCKER_STORAGE=overlay2, DOCKER_DATA_ROOT=..., DOCKER_VERSION=...
-   Low-RAM phones: build.sh uses -j$(nproc); the README shows the explicit
-   `docker run ... -e JOBS=4` fallback.
 
 14. GitHub Actions workflow (build.yml)
 --------------------------------------------------------------------------------
  .github/workflows/build.yml (the only workflow file) builds both kernel
  variants in the same Docker image used locally.  It only calls build.sh,
- scripts/finalize.sh, scripts/make-zip.sh and scripts/build-docker-variant.sh,
- so there is no second copy of the build logic to keep in sync.
+ scripts/finalize.sh, scripts/make-zip.sh and
+ scripts/build-droidspaces-variant.sh, so there is no second copy of the build
+ logic to keep in sync.
 
  Matrix (two parallel jobs, fail-fast: false)
-   standard  configs/apatch.fragment      -> out/        -> earth-kernel-standard-*
-   docker    + configs/docker.fragment    -> out-docker/ -> earth-kernel-docker-*
+   standard     configs/apatch.fragment           -> out/             -> earth-kernel-standard-*
+   droidspaces  + configs/droidspaces.fragment    -> out-droidspaces/ -> earth-kernel-droidspaces-*
 
  Triggers
    push to master/main   automatic build of both variants on every push
@@ -458,15 +467,15 @@
  and the normal packaging path runs:
    standard -> scripts/finalize.sh
                (apatch/02-apatch-boot.img + main/ + apatch/ zips + AK3 + SHA)
-   docker   -> SKIP_BUILD=1 scripts/build-docker-variant.sh
-               (docker/03-docker-boot.img + docker/03-docker-boot.zip + AK3 + SHA)
+   droidspaces -> SKIP_BUILD=1 scripts/build-droidspaces-variant.sh
+               (droidspaces/03-droidspaces-boot.img + .zip + AK3 + SHA)
  Without it, each job still produces its kernel-only zip via make-zip.sh
- (PREFIX=02-apatch / 03-docker) into output/anykernel3/, and the docker script
- skips docker/03-docker-boot.img with a warning.
+ (PREFIX=02-apatch / 03-droidspaces) into output/anykernel3/, and the
+ droidspaces script skips droidspaces/03-droidspaces-boot.img with a warning.
 
  Persistence ("volume" behaviour), on by default, nothing destructive
    - docker/build-push-action GHA cache for the 800 MB toolchain image
-   - actions/cache restore/save of out/ and out-docker/, keyed by script/config
+   - actions/cache restore/save of out/ and out-droidspaces/, keyed by script/config
      hash + commit SHA, with prefix restore-keys for incremental reuse
    - saved with if: always(), so a failed or interrupted run is resumed
      instead of restarted

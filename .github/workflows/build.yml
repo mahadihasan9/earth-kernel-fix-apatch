@@ -1,19 +1,20 @@
 # GitHub Actions: build both kernel variants in the project's Docker image.
 #
-#   standard -> configs/apatch.fragment              -> out/         (no Docker)
-#   docker   -> + configs/docker.fragment            -> out-docker/  (native dockerd)
+#   standard     -> configs/apatch.fragment                  -> out/            (no Droidspaces)
+#   droidspaces  -> + configs/droidspaces.fragment           -> out-droidspaces/ (containers)
 #
 # Nothing here duplicates the build logic: every step calls the same
 # build.sh -> docker build / docker run path used locally, plus the existing
-# scripts/finalize.sh, scripts/make-zip.sh and scripts/build-docker-variant.sh.
+# scripts/finalize.sh, scripts/make-zip.sh and
+# scripts/build-droidspaces-variant.sh.
 # build.sh already bind-mounts the repository into the container
 # (-v "$ROOT:/workspace"), which is why the build tree survives on the host.
 #
 # Persistence (the CI equivalent of a Docker volume), on by default and never
 # destructive:
 #   * Docker layers -> docker/build-push-action GHA cache (toolchain image)
-#   * out/ and out-docker/ -> actions/cache restore/save, so an interrupted or
-#     failed build is resumed next time instead of starting from zero
+#   * out/ and out-droidspaces/ -> actions/cache restore/save, so an interrupted
+#     or failed build is resumed next time instead of starting from zero
 #   * a running build is never cancelled by a newer trigger
 #     (cancel-in-progress: false)
 # Set clean_build=true for a from-scratch build.
@@ -79,8 +80,8 @@ jobs:
         include:
           - name: standard
             out: out
-          - name: docker
-            out: out-docker
+          - name: droidspaces
+            out: out-droidspaces
 
     steps:
       - name: Check out source
@@ -165,8 +166,8 @@ jobs:
           OUT_DIR: ${{ matrix.out }}
         run: |
           set -eux
-          if [ "$VARIANT" = "docker" ]; then
-            OUT="$OUT_DIR" ./build.sh defconfig configs/apatch.fragment configs/docker.fragment
+          if [ "$VARIANT" = "droidspaces" ]; then
+            OUT="$OUT_DIR" ./build.sh defconfig configs/apatch.fragment configs/droidspaces.fragment
           else
             OUT="$OUT_DIR" ./build.sh defconfig configs/apatch.fragment
           fi
@@ -184,11 +185,11 @@ jobs:
             echo "CONFIG_RANDOMIZE_BASE=y gives a PIE link; kptools cannot patch it" >&2
             exit 1
           fi
-          if [ "$VARIANT" = "docker" ]; then
+          if [ "$VARIANT" = "droidspaces" ]; then
             while read -r sym; do
               grep -qx "CONFIG_${sym}=y" "$OUT_DIR/.config" \
-                || { echo "missing CONFIG_${sym}=y (docker.fragment)" >&2; exit 1; }
-            done < <(grep -oP '^CONFIG_\K[A-Z0-9_]+(?==y)' configs/docker.fragment)
+                || { echo "missing CONFIG_${sym}=y (droidspaces.fragment)" >&2; exit 1; }
+            done < <(grep -oP '^CONFIG_\K[A-Z0-9_]+(?==y)' configs/droidspaces.fragment)
           fi
 
       - name: Build
@@ -232,10 +233,10 @@ jobs:
             echo "target is not Image.gz, skipping boot image and zip packaging"
             exit 0
           fi
-          if [ "$VARIANT" = "docker" ]; then
-            # Produces 03-docker-boot.img + 03-docker-boot.zip when the stock
-            # template is present, and the kernel-only zip either way.
-            SKIP_BUILD=1 scripts/build-docker-variant.sh
+          if [ "$VARIANT" = "droidspaces" ]; then
+            # Produces 03-droidspaces-boot.img + 03-droidspaces-boot.zip when
+            # the stock template is present, and the kernel-only zip either way.
+            SKIP_BUILD=1 scripts/build-droidspaces-variant.sh
           elif [ -f output/main/01-stock-boot.img ]; then
             # Produces 02-apatch-boot.img + the 01-stock and 02-apatch zips.
             scripts/finalize.sh
@@ -261,7 +262,7 @@ jobs:
               cp "$f" "release/$name"
             fi
           done
-          for f in output/main/* output/apatch/* output/docker/* output/anykernel3/*.zip; do
+          for f in output/main/* output/apatch/* output/droidspaces/* output/anykernel3/*.zip; do
             if [ ! -f "$f" ]; then continue; fi
             cp "$f" "release/$(basename "$f")"
           done

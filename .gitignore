@@ -2,7 +2,7 @@
 # Build output
 # ---------------------------------------------------------------------------
 /out/
-/out-docker/
+/out-droidspaces/
 /output/
 /release/
 *.log

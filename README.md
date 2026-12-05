@@ -10,7 +10,8 @@ packages are produced for `adb sideload` as well as for fastboot.
 
 Prebuilt `boot.img` and zips are attached to the
 [Releases](../../releases) page, so you do not need to build anything to use
-this kernel.
+this kernel. An optional second image adds
+[Droidspaces](https://github.com/ravindu644/Droidspaces-OSS) container support.
 
 ---
 
@@ -36,14 +37,14 @@ the same base name, so nothing is mixed:
 |---|---|---|
 | `main/` | `01-stock-boot.img` — untouched LineageOS image (rollback + repack template) | `01-stock-boot.zip` — sideload zip that restores it |
 | `apatch/` | `02-apatch-boot.img` — our kernel, stock layout (**this is what APatch patches**) | `02-apatch-boot.zip` — sideload zip that writes it |
-| `docker/` | `03-docker-boot.img` — Docker-enabled kernel (also APatch-patchable) | `03-docker-boot.zip` — sideload zip that writes it |
+| `droidspaces/` | `03-droidspaces-boot.img` — Droidspaces-enabled kernel (also APatch-patchable) | `03-droidspaces-boot.zip` — sideload zip that writes it |
 
 ```
 output/
-├── main/     01-stock-boot.img   01-stock-boot.zip
-├── apatch/   02-apatch-boot.img  02-apatch-boot.zip
-├── docker/   03-docker-boot.img  03-docker-boot.zip
-├── anykernel3/   optional kernel-only zips
+├── main/        01-stock-boot.img   01-stock-boot.zip
+├── apatch/      02-apatch-boot.img  02-apatch-boot.zip
+├── droidspaces/ 03-droidspaces-boot.img  03-droidspaces-boot.zip
+├── anykernel3/  optional kernel-only zips
 └── SHA256SUMS.txt
 ```
 
@@ -52,8 +53,8 @@ is always clear which hash belongs to which file:
 
 ```
 8d50dd35...  main/01-stock-boot.img
-e0cff4b5...  apatch/02-apatch-boot.img
-4d3b6f0e...  docker/03-docker-boot.img
+45a66d73...  apatch/02-apatch-boot.img
+c20a375a...  droidspaces/03-droidspaces-boot.img
 ```
 
 Verify with:
@@ -64,21 +65,21 @@ cd output && sha256sum -c SHA256SUMS.txt
 
 A file ending in `-PATCHED.img` is **your own APatch output**, not something the
 build produces: `apatch/02-apatch-boot-PATCHED.img` /
-`docker/03-docker-boot-PATCHED.img` are created when you patch the matching
-image in the APatch app.
+`droidspaces/03-droidspaces-boot-PATCHED.img` are created when you patch the
+matching image in the APatch app.
 
 > The zip packages contain the **unpatched** image as `boot.img`. For a rooted
 > phone, patch the `.img` in APatch first, then put the patched file back into
 > the zip (same name `boot.img`) or flash it with fastboot.
 
 `output/anykernel3/` holds an optional **kernel-only** AnyKernel3 package
-(`02-apatch-...`, `03-docker-...`). It is only for a non-APatch setup: it
+(`02-apatch-...`, `03-droidspaces-...`). It is only for a non-APatch setup: it
 replaces just the kernel, so flashing it after APatch would erase the patch.
 
 ### 1. Patch the boot image with APatch
 
 1. Copy the image to the phone: `apatch/02-apatch-boot.img` (normal kernel)
-   or `docker/03-docker-boot.img` (Docker kernel).
+   or `droidspaces/03-droidspaces-boot.img` (Droidspaces kernel).
 2. Open **APatch** → *Patch Image* → select the image.
 3. APatch writes a patched image (usually to `Download/`). Keep it.
 
@@ -90,7 +91,7 @@ reports a successful patch is fine.
 Fastboot (recommended, both slots):
 
 ```sh
-# run from the repo root; use docker/03-docker-boot-PATCHED.img for Docker
+# run from the repo root; use droidspaces/03-droidspaces-boot-PATCHED.img for Droidspaces
 fastboot flash boot_a output/apatch/02-apatch-boot-PATCHED.img
 fastboot flash boot_b output/apatch/02-apatch-boot-PATCHED.img
 fastboot reboot
@@ -101,7 +102,7 @@ or recovery sideload — put the patched image into the matching package as
 
 ```sh
 adb reboot recovery
-adb sideload output/apatch/02-apatch-boot.zip   # or output/docker/03-docker-boot.zip
+adb sideload output/apatch/02-apatch-boot.zip   # or output/droidspaces/03-droidspaces-boot.zip
 ```
 
 The `update-binary` detects the active slot from `ro.boot.slot_suffix`
@@ -133,16 +134,16 @@ adb sideload output/main/01-stock-boot.zip
 
 ### Publishing a release (maintainer)
 
-After `scripts/finalize.sh` and `scripts/build-docker-variant.sh`, attach every
-numbered file plus the checksum file to a GitHub release:
+After `scripts/finalize.sh` and `scripts/build-droidspaces-variant.sh`, attach
+every numbered file plus the checksum file to a GitHub release:
 
 ```
 output/main/01-stock-boot.img
 output/main/01-stock-boot.zip
 output/apatch/02-apatch-boot.img
 output/apatch/02-apatch-boot.zip
-output/docker/03-docker-boot.img
-output/docker/03-docker-boot.zip
+output/droidspaces/03-droidspaces-boot.img
+output/droidspaces/03-droidspaces-boot.zip
 output/SHA256SUMS.txt
 ```
 
@@ -200,8 +201,8 @@ instead of the phone.
 ### Requirements
 
 - Linux host with Docker (Engine 20+)
-- ~12 GB free disk space (kernel source in this repo 1.4 GB, plus ~600 MB
-  build output and the Docker image)
+- ~14 GB free disk space (kernel source in this repo 1.4 GB, two ~600 MB
+  build trees and the Docker image)
 - 4 GB RAM or more (`make -j$(nproc)`)
 - `git`, `bash`
 
@@ -280,245 +281,76 @@ ramdisk must match the ROM.
 
 Useful overrides: `IMAGE=`, `KERNEL_SRC=`, `OUT=`, `JOBS=`, `KCFLAGS=`.
 
-### Optional: Docker-enabled variant (native dockerd)
+### Optional: Droidspaces variant (native containers)
 
 The normal kernel deliberately does not carry the container options. If you
-want to run a native Docker daemon on the phone (Termux + root, no chroot),
-build the second variant — same sources and toolchain, plus
-`configs/docker.fragment`:
+want to run Linux containers natively on the phone with
+[Droidspaces-OSS](https://github.com/ravindu644/Droidspaces-OSS) (no proot, no
+chroot), build the second variant — same sources and toolchain, plus
+`configs/droidspaces.fragment`:
 
 ```sh
-scripts/build-docker-variant.sh
+scripts/build-droidspaces-variant.sh
 ```
 
-It builds into `out-docker/` and produces the `03-docker` group, so the normal
-build is never touched:
+It builds into `out-droidspaces/` and produces the `03-droidspaces` group, so
+the normal build is never touched:
 
 | File | What it is |
 |---|---|
-| `output/docker/03-docker-boot.img` | Docker-enabled kernel in the stock boot layout |
-| `output/docker/03-docker-boot.zip` | sideload zip that writes `03-docker-boot.img` |
-| `output/anykernel3/03-docker-anykernel3-<stamp>.zip` | optional kernel-only package |
+| `output/droidspaces/03-droidspaces-boot.img` | Droidspaces-enabled kernel in the stock boot layout |
+| `output/droidspaces/03-droidspaces-boot.zip` | sideload zip that writes `03-droidspaces-boot.img` |
+| `output/anykernel3/03-droidspaces-anykernel3-<stamp>.zip` | optional kernel-only package |
 
 `output/SHA256SUMS.txt` is regenerated after packaging. `SKIP_BUILD=1` repacks
 an existing build, and `TEMPLATE=/path/to/stock.img` points at a different
-stock boot image. Patch `docker/03-docker-boot.img` with APatch exactly like
-`apatch/02-apatch-boot.img`.
+stock boot image. Patch `droidspaces/03-droidspaces-boot.img` with APatch
+exactly like `apatch/02-apatch-boot.img`.
 
-The fragment enables namespaces, the cgroup controllers, overlayfs,
-veth/bridge, VXLAN/MACVLAN/IPVLAN and the iptables NAT targets that dockerd
-needs. It does not enable IPVS (absent from this tree) or the hugetlb cgroup
-(`HUGETLB_PAGE` is off). Runtime notes: `NOTES.txt` section 13.
+The fragment follows the official
+[non-GKI kernel configuration](https://github.com/ravindu644/Droidspaces-OSS/blob/main/Documentation/Kernel-Configuration.md):
+namespaces (PID/UTS/IPC/net/user), the cgroup controllers (device, freezer,
+net_prio, memory+swap, CFS bandwidth, pids, cpuset, cpuacct), devtmpfs,
+overlayfs, tmpfs xattr/ACL, veth/bridge and the netfilter NAT targets, plus
+macvlan. It also enables the optional UFW/Fail2Ban netfilter set. Symbols that
+do not exist in this 4.19 tree are documented in the fragment instead of being
+silently dropped; details are in `NOTES.txt` section 13.
 
-## Docker on the device (Termux + root)
+The non-GKI cgroup patch from the documentation is applied to the kernel tree
+(`patches/0002-droidspaces-cgroup-prefix.patch`). The `xt_qtaguid` patch is not
+needed because this tree has no `net/netfilter/xt_qtaguid.c`.
 
-With `docker/03-docker-boot.img` flashed, the phone runs a **real `dockerd`** — no proot,
-no chroot, no PC. `scripts/termux-dockerd.sh` is the helper: it downloads the
-static Docker binaries, starts/stops the daemon with a persistent data root,
-and hands the normal `build.sh` a working `DOCKER_HOST`.
+## Droidspaces on the device (root, no proot)
 
-```
-APatch-patched docker/03-docker-boot.img  ->  dockerd (root, Termux)  ->  docker run / ./build.sh
-```
+With `droidspaces/03-droidspaces-boot.img` flashed, the phone can run a full
+Linux userspace natively. Install the Droidspaces app/CLI from
+[Droidspaces-OSS](https://github.com/ravindu644/Droidspaces-OSS), then:
 
-### Prerequisites
+1. Patch `output/droidspaces/03-droidspaces-boot.img` with APatch and flash the
+   **patched** file to both slots (same rules as
+   [Download and install](#download-and-install-no-build-required)).
+2. Open **Droidspaces → Settings → Requirements → Check Requirements**.
+   Everything under `[MUST HAVE]` and `[RECOMMENDED]` should pass.
+3. Create/start a container from the app or the `droidspaces` CLI.
 
-| | |
-|---|---|
-| Kernel | Docker-enabled variant (`output/docker/03-docker-boot.img`) on **both** slots |
-| Root | APatch (or another root) with a working `su` |
-| Termux | `pkg install curl tar` — `pkg install iproute2` for the `doctor` probes |
-| Space | ~10 GB free on `/data` (Docker binaries ~70 MB + images + build tree) |
-| RAM | 4 GB is enough for containers; a kernel build wants more (see below) |
+The standard `boot.img` does **not** have the container options. If the check
+reports missing namespaces or cgroups, the wrong kernel is running — flash the
+APatch-patched `droidspaces/03-droidspaces-boot.img` first.
 
-The standard `boot.img` does **not** have the container options. If
-`/proc/config.gz` shows `CONFIG_NAMESPACES` or `CONFIG_VETH` missing, the wrong
-kernel is running — flash `docker/03-docker-boot.img` first.
+Kernel-side notes:
 
-### Quick start
-
-```sh
-pkg install curl tar iproute2
-cd ~/earth-kernel-fix-apatch
-
-bash scripts/termux-dockerd.sh doctor   # 1. is the kernel ready?
-bash scripts/termux-dockerd.sh setup    # 2. static Docker 27.3.1 (aarch64)
-bash scripts/termux-dockerd.sh start    # 3. dockerd via su
-docker run --rm hello-world             # 4. it works
-```
-
-Step 4 is the real proof: pulling an image uses the daemon's own network, so it
-works even when container NAT is unavailable.
-
-### 1. Flash the Docker kernel
-
-Patch `output/docker/03-docker-boot.img` with APatch exactly like the normal image, then
-flash the **patched** file to both slots (same rules as
-[Download and install](#download-and-install-no-build-required)):
-
-```sh
-fastboot flash boot_a apatch-patched-docker.img
-fastboot flash boot_b apatch-patched-docker.img
-fastboot reboot
-```
+- this is a 4.19 non-GKI kernel, so there is no GKI kABI to protect; enabling
+  `CONFIG_CFS_BANDWIDTH` and `CONFIG_CGROUP_PIDS` is safe here and gives
+  `--cpus` / `--pids-limit`;
+- Android mounts cgroup v1 on this tree; systemd 258+ inside a container needs
+  the [droidspaces-backports](https://github.com/Droidspaces/droidspaces-backports)
+  patches listed in the documentation;
+- the New mount API (`fsopen`) arrived in 5.2, so systemd 259+ uses fallbacks
+  (Droidspaces handles this automatically);
+- volatile mode uses overlayfs; NixOS needs the tmpfs xattr/ACL options, both
+  enabled in the fragment.
 
 Rollback is always the untouched `output/main/01-stock-boot.img`.
-
-### 2. Set up Termux
-
-```sh
-pkg update
-pkg install curl tar iproute2
-```
-
-`iproute2` is optional; without it `doctor` simply skips the veth/bridge probes.
-Everything installed by the helper lives outside the repository:
-
-```
-~/.local/docker/                 docker, dockerd, containerd, runc
-~/.local/share/docker-data/      images, containers, volumes (the "volume")
-~/.local/share/dockerd.log       daemon log (scripts/termux-dockerd.sh logs)
-$PREFIX/var/run/docker.sock      socket, chmod 666 for the Termux user
-```
-
-Because the data root is a normal directory on `/data`, **images and containers
-survive reboots and daemon restarts**. Deleting that directory is the only way
-to lose them; back it up with
-
-```sh
-tar -C ~/.local/share -czf docker-data-backup.tar.gz docker-data
-```
-
-### 3. Check, install, start
-
-`doctor` reads `/proc/config.gz` (through `su` if needed) and probes the live
-kernel:
-
-```sh
-bash scripts/termux-dockerd.sh doctor
-```
-
-Expected highlights:
-
-```
-ok      CONFIG_NAMESPACES
-ok      CONFIG_MEMCG
-ok      CONFIG_OVERLAY_FS
-ok      CONFIG_VETH
-ok      CONFIG_BRIDGE
-ok      veth pairs can be created
-ok      bridge devices can be created
-```
-
-Then:
-
-```sh
-bash scripts/termux-dockerd.sh setup    # once: static Docker tarball
-bash scripts/termux-dockerd.sh start    # dockerd, persistent data root
-bash scripts/termux-dockerd.sh status   # docker info + state paths
-```
-
-`start` prints the socket and the data directory, and is safe to run twice — if
-the daemon is already up it just says so. To keep it running after Termux is
-reopened, add one line to `~/.bashrc`:
-
-```sh
-bash ~/earth-kernel-fix-apatch/scripts/termux-dockerd.sh start >/dev/null 2>&1 || true
-```
-
-### 4. Run containers
-
-The script exports `DOCKER_HOST` for itself, but your shell needs it too:
-
-```sh
-export DOCKER_HOST=unix://$PREFIX/var/run/docker.sock
-```
-
-Put that line in `~/.bashrc` next to the `start` line.
-
-```sh
-docker run --rm hello-world                       # smoke test
-docker run --rm -it --network host alpine sh      # shell, host network
-docker run --rm --network host ubuntu:24.04 uname -a
-docker ps -a                                      # containers
-docker images                                     # images
-docker system df                                  # disk usage
-docker logs <container>                           # output
-docker rm <container>; docker rmi <image>         # cleanup
-docker system prune -af                           # reclaim space
-```
-
-Two phone-specific rules:
-
-- **Use `--network host`** for anything that needs the internet (package
-  installs, `git clone`, registry-less builds). Without an `iptables` binary the
-  daemon disables NAT, so the default bridge has no outbound route.
-- **`-p 8080:80` needs iptables.** With NAT disabled, reach the service on
-  `127.0.0.1:80` through `--network host` instead of publishing a port.
-
-A bind mount is the usual way to share files with the phone:
-
-```sh
-docker run --rm -it --network host \
-  -v "$HOME/storage/shared:/work" -w /work alpine sh
-```
-
-(`termux-setup-storage` once, so `~/storage/shared` points at internal storage.)
-
-### 5. Build the kernel with it
-
-```sh
-bash scripts/termux-dockerd.sh image    # docker build, host network, once
-bash scripts/termux-dockerd.sh build defconfig configs/apatch.fragment configs/docker.fragment
-bash scripts/termux-dockerd.sh build build Image.gz
-```
-
-`image` uses `--network host`, so `apt-get` inside the Dockerfile works even
-with NAT disabled. Anything else goes through the normal entry points:
-
-```sh
-export DOCKER_HOST=unix://$PREFIX/var/run/docker.sock
-./build.sh defconfig configs/apatch.fragment
-./build.sh build Image.gz
-```
-
-A full kernel build on the phone is slow (hours) and can exhaust RAM because
-`build.sh` uses `-j$(nproc)`. Use fewer jobs on a 4 GB device:
-
-```sh
-docker run --rm -it --user "$(id -u):$(id -g)" -e HOME=/tmp -e JOBS=4 \
-  -v "$PWD:/workspace" -w /workspace earth-kernel-abuild:latest \
-  bash docker/kernel-build.sh build Image.gz
-```
-
-### 6. Stop
-
-```sh
-bash scripts/termux-dockerd.sh stop    # daemon only; images stay on disk
-bash scripts/termux-dockerd.sh logs    # last 80 lines if something failed
-```
-
-Run `stop` before uninstalling Docker or flashing another kernel. Nothing is
-deleted automatically — to start clean, remove `~/.local/share/docker-data`
-(and optionally `~/.local/docker`).
-
-### Docker troubleshooting
-
-| Symptom | Fix |
-|---|---|
-| `permission denied` on `docker.sock` | `start` chmods it to 666; rerun `start`, or export the right `DOCKER_HOST` |
-| `Cannot connect to the Docker daemon` | daemon not up: `scripts/termux-dockerd.sh start`, then `status` |
-| `dockerd` exits immediately | `scripts/termux-dockerd.sh logs`; usually cgroup/SELinux or a missing kernel option — `doctor` tells you which |
-| `operation not permitted` while creating a container | storage driver: keep the default `vfs`, or try `DOCKER_STORAGE=overlay2 ... start` only if the ROM allows xattrs |
-| container has no internet | add `--network host` (NAT is off without iptables) |
-| `-p` port not reachable | same reason — use `--network host` and connect to the container port |
-| `no space left on device` | `docker system prune -af`, and remember `vfs` copies every layer in full |
-| build killed (OOM) | rerun with `-e JOBS=4` as shown above |
-| `doctor` reports missing `CONFIG_*` | the standard kernel is running; flash the APatch-patched `docker/03-docker-boot.img` |
-
-Kernel-side details and the full option list are in `NOTES.txt` section 13.
-`DOCKER_VERSION`, `DOCKER_STORAGE`, `DOCKER_DATA_ROOT`, `DOCKER_LOG`, `IMAGE`
-can be overridden as environment variables.
 
 ### GitHub Actions
 
@@ -528,14 +360,14 @@ same Docker pipeline:
 | Job | Config | Build tree | Artifact |
 |---|---|---|---|
 | `standard` | `configs/apatch.fragment` | `out/` | `earth-kernel-standard-<run>-<attempt>` |
-| `docker` | + `configs/docker.fragment` | `out-docker/` | `earth-kernel-docker-<run>-<attempt>` |
+| `droidspaces` | + `configs/droidspaces.fragment` | `out-droidspaces/` | `earth-kernel-droidspaces-<run>-<attempt>` |
 
 - runs on every push to `master`/`main`, on `v*` tags, and manually
   (`workflow_dispatch`);
 - inputs: `target` (default `Image.gz`), `clean_build` (from scratch),
   `stock_boot_url` (optional);
 - reuses `build.sh`, `finalize.sh`, `make-zip.sh` and
-  `build-docker-variant.sh`, so a CI build and a local build are identical;
+  `build-droidspaces-variant.sh`, so a CI build and a local build are identical;
 - caches the Docker layers and the build trees, so a rerun continues instead
   of starting over — `clean_build` forces a fresh one;
 - uploads `Image.gz`, `Image`, `kernel.config`, `kernel.release`, whatever
@@ -544,7 +376,7 @@ same Docker pipeline:
 `boot.img` needs the stock boot template, which is not in the repository. Set
 the repository variable `STOCK_BOOT_URL` (Settings → Secrets and variables →
 Actions → Variables) or pass `stock_boot_url` on a manual run, and CI will
-download it and build the `02-apatch` and `03-docker` images plus all sideload zips.
+download it and build the `02-apatch` and `03-droidspaces` images plus all sideload zips.
 Without it you only get `Image.gz`/`Image` and the AnyKernel3 zip.
 
 ### Source changes
@@ -569,6 +401,16 @@ git -C android_kernel_xiaomi_earth apply ../patches/0001-gcc-build-fixes.patch
 | `.../mali-r32p1/.../midgard/Kbuild` | add `.NOTPARALLEL:` — a `modversions` `.ver` race in that subtree |
 | `.../gen4m/chips/common/fw_dl.c` | `strncpy(dst, src, sizeof(src))` → `memcpy` (GCC false positive on `-Werror=sizeof-pointer-memaccess`) |
 
+A second, Droidspaces-specific change is applied on top:
+
+| File | Change |
+|---|---|
+| `kernel/cgroup/cgroup.c` | `cgroup_add_file()`: create the prefixed cgroup file link when the root has `CGRP_ROOT_NOPREFIX` (Droidspaces/LXC compatibility) |
+
+It is exported as `patches/0002-droidspaces-cgroup-prefix.patch`. The
+`xt_qtaguid` patch from the same documentation is not needed: this tree has no
+`net/netfilter/xt_qtaguid.c`.
+
 Because the kernel version string embeds the git hash, a rebuild from the
 pristine tree produces a different `-g<hash>` suffix. That is cosmetic.
 
@@ -582,15 +424,15 @@ build.sh                     host entry point (docker wrapper)
 Dockerfile                   Ubuntu 22.04 + aarch64 GCC toolchain
 docker/kernel-build.sh       in-container make wrapper + KCFLAGS
 configs/apatch.fragment      APatch-required kernel config
-configs/docker.fragment      optional Docker/containerd options (variant)
+configs/droidspaces.fragment optional Droidspaces container options (variant)
 patches/0001-gcc-build-fixes.patch  same fixes, for upstream users
+patches/0002-droidspaces-cgroup-prefix.patch  Droidspaces non-GKI cgroup fix
 scripts/repack-boot.py       boot image v2 repacker (kernel swap only)
 scripts/make-zip.sh          AnyKernel3 kernel-only zip -> output/anykernel3/
 scripts/make-bootimg-zip.sh  full boot image sideload zip
 scripts/finalize.sh          02-apatch img/zip + 01-stock zip + checksums
-scripts/build-docker-variant.sh  Docker-enabled variant (03-docker, out-docker/)
+scripts/build-droidspaces-variant.sh  Droidspaces variant (03-droidspaces, out-droidspaces/)
 scripts/checksums.sh         regenerate output/SHA256SUMS.txt
-scripts/termux-dockerd.sh    native dockerd on the phone (Termux + root)
 scripts/verify-patch.sh      KernelPatch patchability gate
 scripts/full-build.sh        image + defconfig + build + verify
 .github/workflows/build.yml  CI: both variants, cached (Docker)
@@ -599,11 +441,11 @@ tools/                       place kptools-linux / kpimg-linux here
 output/                      deliverables (git-ignored):
   main/01-stock-boot.img/.zip   stock image + rollback zip
   apatch/02-apatch-boot.img/.zip  standard kernel + sideload zip
-  docker/03-docker-boot.img/.zip  Docker kernel + sideload zip
+  droidspaces/03-droidspaces-boot.img/.zip  Droidspaces kernel + sideload zip
   anykernel3/                optional kernel-only zips
   SHA256SUMS.txt             one checksum file, full paths on every line
 out/                         kernel build tree (git-ignored)
-out-docker/                  Docker variant build tree (git-ignored)
+out-droidspaces/             Droidspaces variant build tree (git-ignored)
 ```
 
 The kernel tree is committed as plain files (it has no `.git` of its own), so
@@ -643,6 +485,7 @@ byte-for-byte, which is used as a self-test for the script.
 | Python 3 (stdlib only) | boot image repacker |
 | [KernelPatch](https://github.com/bmax121/KernelPatch) 0.13.9 | `kptools` / `kpimg` — patchability verification and the hook engine APatch uses |
 | [AnyKernel3](https://github.com/osm0sis/AnyKernel3) | kernel-only zip backend |
+| [Droidspaces-OSS](https://github.com/ravindu644/Droidspaces-OSS) | native container support (variant kernel + on-device app/CLI) |
 | AOSP boot image format (header v2) | boot image layout |
 | toybox / `ziptool` (`unzip`) from the stock recovery ramdisk | what the sideload `update-binary` relies on |
 
@@ -655,14 +498,17 @@ byte-for-byte, which is used as a self-test for the script.
 | `kptools` not found | download it into `tools/`, see `tools/README.md` |
 | Sideload fails to run `update-binary` | the script uses `#!/system/bin/sh` on purpose; this recovery ramdisk has no `/sbin` |
 | Device does not boot after flashing | flash `main/01-stock-boot.img` to both slots |
+| Droidspaces check reports missing namespaces/cgroups | the standard kernel is running — flash the APatch-patched `droidspaces/03-droidspaces-boot.img` |
+| Droidspaces: systemd 258+ container will not boot | cgroup v1 on 4.19 — apply the droidspaces-backports patches, or use systemd 257 or older |
 
 ## Credits and license
 
 - Kernel source: [LineageOS/android_kernel_xiaomi_earth](https://github.com/LineageOS/android_kernel_xiaomi_earth) (GPL-2.0)
 - APatch / KernelPatch: [bmax121/KernelPatch](https://github.com/bmax121/KernelPatch) (GPL-2.0)
 - AnyKernel3: [osm0sis/AnyKernel3](https://github.com/osm0sis/AnyKernel3) (BSD-3-Clause style, see `anykernel3/LICENSE`)
+- Droidspaces: [ravindu644/Droidspaces-OSS](https://github.com/ravindu644/Droidspaces-OSS) (kernel configuration and non-GKI cgroup patch)
 - Build scripts and boot-image tooling in this repository: **GPL-2.0**, see [`LICENSE`](LICENSE)
 
-This project is unofficial and not affiliated with Xiaomi, LineageOS, APatch or
-AnyKernel3. Flashing custom kernels can brick a device; you do it at your own
-risk, and you need an unlocked bootloader.
+This project is unofficial and not affiliated with Xiaomi, LineageOS, APatch,
+Droidspaces or AnyKernel3. Flashing custom kernels can brick a device; you do
+it at your own risk, and you need an unlocked bootloader.
