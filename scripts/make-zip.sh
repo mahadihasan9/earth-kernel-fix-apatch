@@ -10,7 +10,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OUT="$ROOT/out"
+OUT="${OUT:-$ROOT/out}"
 AK="$ROOT/anykernel3"
 PREFIX="${PREFIX:-02-apatch}"
 
