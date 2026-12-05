@@ -224,6 +224,7 @@ jobs:
         env:
           VARIANT: ${{ matrix.name }}
           OUT_DIR: ${{ matrix.out }}
+          OUT: ${{ matrix.out }}
         run: |
           set -eux
           command -v zip >/dev/null || sudo apt-get install -y zip
