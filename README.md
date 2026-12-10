@@ -8,10 +8,18 @@ It builds the vendor kernel in a throw-away Docker container, verifies that
 `boot.img` that keeps the original ramdisk, DTB and AVB tail. Flashable
 packages are produced for `adb sideload` as well as for fastboot.
 
-Prebuilt `boot.img` and zips are attached to the
-[Releases](../../releases) page, so you do not need to build anything to use
-this kernel. An optional second image adds
-[Droidspaces](https://github.com/ravindu644/Droidspaces-OSS) container support.
+Prebuilt `boot.img` and zips are committed under [`output/`](output/), so you do
+not need to build anything to use this kernel, and no GitHub release is needed:
+every file is downloaded straight from the repository. An optional second image
+adds [Droidspaces](https://github.com/ravindu644/Droidspaces-OSS) container
+support.
+
+> **RT/NB9 (`ioctl 601..630`) or QX (`0x800..0x812`) driver for this kernel?**
+> Prebuilt `.ko` files, one-file installers and APatch module zips live in the
+> sibling [nb9-hook repository's `download/` folder](https://github.com/mahadihasan9/nb9-hook/tree/main/download)
+> — the raw files there are directly downloadable, no release needed. Start
+> with `install-rt.sh` or `install-qx.sh`. The `04`/`05` images below are the
+> same drivers compiled into the kernel.
 
 ---
 
@@ -39,11 +47,21 @@ the same base name, so nothing is mixed:
 | `apatch/` | `02-apatch-boot.img` — our kernel, stock layout (**this is what APatch patches**) | `02-apatch-boot.zip` — sideload zip that writes it |
 | `droidspaces/` | `03-droidspaces-boot.img` — Droidspaces-enabled kernel (also APatch-patchable) | `03-droidspaces-boot.zip` — sideload zip that writes it |
 
+The optional **04/05** images are the same two kernels with the clean-room
+NB9/QX drivers **compiled into the kernel** (see “Built-in driver images”):
+
+| Folder | Image | Zip |
+|---|---|---|
+| `apatch/` | `04-apatch-nb9-boot.img` — APatch kernel + RT/NB9 + QX built in | `04-apatch-nb9-boot.zip` |
+| `droidspaces/` | `05-droidspaces-nb9-boot.img` — Droidspaces kernel + RT/NB9 + QX built in | `05-droidspaces-nb9-boot.zip` |
+
 ```
 output/
 ├── main/        01-stock-boot.img   01-stock-boot.zip
 ├── apatch/      02-apatch-boot.img  02-apatch-boot.zip
+│                04-apatch-nb9-boot.img  04-apatch-nb9-boot.zip
 ├── droidspaces/ 03-droidspaces-boot.img  03-droidspaces-boot.zip
+│                05-droidspaces-nb9-boot.img  05-droidspaces-nb9-boot.zip
 ├── anykernel3/  optional kernel-only zips
 └── SHA256SUMS.txt
 ```
@@ -76,6 +94,53 @@ matching image in the APatch app.
 (`02-apatch-...`, `03-droidspaces-...`). It is only for a non-APatch setup: it
 replaces just the kernel, so flashing it after APatch would erase the patch.
 
+### Built-in driver images (04/05) — the flashable fallback
+
+The clean-room **NB9/RT** (`ioctl 601..630`) and **QX** (`ioctl 0x800..0x812`)
+drivers also ship as unloadable packages in the sibling `nb9-hook` repository:
+download `install-rt.sh` / `install-qx.sh`, the `.ko` files or the APatch module
+zips from
+[nb9-hook/download](https://github.com/mahadihasan9/nb9-hook/tree/main/download)
+(raw links work, no release needed). Loading them needs `init_module`, which
+Android SELinux may deny even for root. The 04/05 images remove that dependency:
+the drivers are linked into the kernel and active from boot.
+
+| Image | Base | Drivers |
+|---|---|---|
+| `apatch/04-apatch-nb9-boot.img` | `02-apatch` | NB9/RT + QX |
+| `droidspaces/05-droidspaces-nb9-boot.img` | `03-droidspaces` | NB9/RT + QX |
+
+Use them only when:
+
+- `install-rt.sh` / `install-qx.sh` fails with `EPERM`/SELinux even as root, or
+- the driver must exist before the first app starts, or
+- you want a single flash that cannot fail on module loading.
+
+Because the code is built in, it **cannot be unloaded at runtime**; this is the
+trade-off. To go back to a driverless kernel, flash `02`/`03` again (or `01` for
+stock). The RT hook stays passive for every ioctl outside `601..630`.
+
+For QX, the kernel side is already active, but the client still discovers the
+device through a `/data/<six lowercase letters> (deleted)` helper holding the
+node on fd 3. Run the `nb9-hook` QX installer once (`install-qx.sh`); it detects
+the built-in device and only starts/stops the tiny helper.
+
+Build them (the normal 02/03 trees are never touched; two extra build trees are
+used):
+
+```sh
+scripts/build-nb9-variant.sh              # both images + zips
+ONLY=04 scripts/build-nb9-variant.sh      # just the APatch variant
+ONLY=05 scripts/build-nb9-variant.sh      # just the Droidspaces variant
+SKIP_BUILD=1 scripts/build-nb9-variant.sh # repack existing Image.gz
+```
+
+The script copies the sibling `nb9-hook/src/` into
+`android_kernel_xiaomi_earth/drivers/nb9/src/` (git-ignored), merges
+`configs/nb9.fragment` (`CONFIG_NB9_DRIVER=y`) on top of the matching APatch
+config, and re-checks that `KALLSYMS`, `KALLSYMS_ALL`, `DEBUG_KERNEL`, `KPROBES`
+are on and `RANDOMIZE_BASE` is off before packaging.
+
 ### 1. Patch the boot image with APatch
 
 1. Copy the image to the phone: `apatch/02-apatch-boot.img` (normal kernel)
@@ -83,8 +148,9 @@ replaces just the kernel, so flashing it after APatch would erase the patch.
 2. Open **APatch** → *Patch Image* → select the image.
 3. APatch writes a patched image (usually to `Download/`). Keep it.
 
-Verified to work with KernelPatch **0.13.9** tools; any recent APatch that
-reports a successful patch is fine.
+Verified with KernelPatch **0.13.9** tools on a machine that supports x86-64-v3,
+or **0.13.8** on an older CPU (0.13.9 refuses to start without AVX2/BMI2).
+Any recent APatch that reports a successful patch is fine.
 
 ### 2. Flash it
 
@@ -134,8 +200,9 @@ adb sideload output/main/01-stock-boot.zip
 
 ### Publishing a release (maintainer)
 
-After `scripts/finalize.sh` and `scripts/build-droidspaces-variant.sh`, attach
-every numbered file plus the checksum file to a GitHub release:
+After `scripts/finalize.sh`, `scripts/build-droidspaces-variant.sh` and
+`scripts/build-nb9-variant.sh`, attach every numbered file plus the checksum
+file to a GitHub release:
 
 ```
 output/main/01-stock-boot.img
@@ -144,6 +211,10 @@ output/apatch/02-apatch-boot.img
 output/apatch/02-apatch-boot.zip
 output/droidspaces/03-droidspaces-boot.img
 output/droidspaces/03-droidspaces-boot.zip
+output/apatch/04-apatch-nb9-boot.img
+output/apatch/04-apatch-nb9-boot.zip
+output/droidspaces/05-droidspaces-nb9-boot.img
+output/droidspaces/05-droidspaces-nb9-boot.zip
 output/SHA256SUMS.txt
 ```
 

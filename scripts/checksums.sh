@@ -19,7 +19,9 @@ FILES=()
 for f in \
 	main/01-stock-boot.img main/01-stock-boot.zip \
 	apatch/02-apatch-boot.img apatch/02-apatch-boot.zip \
-	droidspaces/03-droidspaces-boot.img droidspaces/03-droidspaces-boot.zip
+	droidspaces/03-droidspaces-boot.img droidspaces/03-droidspaces-boot.zip \
+	apatch/04-apatch-nb9-boot.img apatch/04-apatch-nb9-boot.zip \
+	droidspaces/05-droidspaces-nb9-boot.img droidspaces/05-droidspaces-nb9-boot.zip
 do
 	[[ -f "$f" ]] && FILES+=("$f")
 done

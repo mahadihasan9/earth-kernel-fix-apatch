@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: MIT
+#
+# Build the clean-room NB9/QX userspace ABI drivers directly into the image.
+# Only use this in the dedicated 04/05 boot images; the normal 02/03 builds
+# must not change (scripts/build-nb9-variant.sh restores the original trees).
+#
+# The driver needs the normal APatch prerequisites, which apatch.fragment
+# already provides (KALLSYMS_ALL, KPROBES, no RANDOMIZE_BASE).
+CONFIG_NB9_DRIVER=y

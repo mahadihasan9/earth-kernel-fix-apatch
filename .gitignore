@@ -3,6 +3,8 @@
 # ---------------------------------------------------------------------------
 /out/
 /out-droidspaces/
+/out-nb9/
+/out-droidspaces-nb9/
 /output/
 /release/
 *.log

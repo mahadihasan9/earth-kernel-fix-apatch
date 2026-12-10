@@ -500,3 +500,77 @@
  matrix and inputs are correct, and the job env resolves both for a push
  (empty inputs) and for workflow_dispatch.
 ================================================================================
+
+15. Optional built-in NB9/QX driver images (04 / 05)
+--------------------------------------------------------------------------------
+
+ The sibling nb9-hook repository ships the clean-room NB9/RT (ioctl 601..630)
+ and QX (0x800..0x812) drivers as loadable .ko packages.  Loading them needs
+ init_module, which Android SELinux can deny even to uid 0, and the QX side
+ additionally needs its tiny /data/<6 letters> helper.  Two dedicated images
+ remove the first dependency by linking the drivers into the kernel:
+
+   output/apatch/04-apatch-nb9-boot.img         02 + drivers
+   output/droidspaces/05-droidspaces-nb9-boot.img 03 + drivers
+   (+ the matching -boot.zip and anykernel3/04-... / 05-... kernel-only zips)
+
+ Build:
+
+   scripts/build-nb9-variant.sh                  both variants
+   ONLY=04 scripts/build-nb9-variant.sh          APatch variant only
+   ONLY=05 scripts/build-nb9-variant.sh          Droidspaces variant only
+   SKIP_BUILD=1 scripts/build-nb9-variant.sh     repack an existing Image.gz
+
+ How it works:
+
+   scripts/sync-nb9.sh copies ../nb9-hook/src/*.{c,h} into
+   android_kernel_xiaomi_earth/drivers/nb9/src/ (git-ignored).  The tracked
+   Kbuild wiring there is:
+
+     drivers/nb9/Kconfig     config NB9_DRIVER (bool, default n)
+     drivers/nb9/Makefile    nb9_drivers.o = nb9_main + qx_main + shared engine
+
+   and configs/nb9.fragment sets CONFIG_NB9_DRIVER=y.  Both front-ends are
+   linked into one composite object so the shared engine (breakpoints, memory,
+   hide, gyro, tracking, cmd mutex) exists exactly once.  For built-in code
+   module_init()/module_exit() become ordinary initcalls, so the two
+   front-ends can coexist; the RT sys_call_table hook and the QX chrdev are
+   both registered at boot and QX ioctls simply fall through the hook's
+   pass-through path.
+
+ Build trees are kept separate so 02/03 are never touched:
+
+   out-nb9/               = copy of out/ + reconfigure + nb9.fragment
+   out-droidspaces-nb9/   = copy of out-droidspaces/ + reconfigure + fragments
+
+ The script checks that CONFIG_NB9_DRIVER=y really landed, then re-checks the
+ APatch prerequisites (KALLSYMS, KALLSYMS_ALL, DEBUG_KERNEL, KPROBES on;
+ RANDOMIZE_BASE off) before repacking and zipping.
+
+ Trade-offs and interaction with the loadable packages:
+
+   - Built-in drivers cannot be unloaded; flash 02/03 (or 01 stock) to remove
+     them.  The RT hook otherwise stays passive: every ioctl outside 601..630
+     is forwarded to the original handler.
+   - A built-in driver changes vmlinux, so its GNU build-id differs from both
+     normal images.  The nb9-hook installers only use their fallback symbol
+     maps when /sys/kernel/notes matches a known normal build-id, so a 04/05
+     image can never be pointed at the wrong addresses.  install-rt.sh also
+     probes HOOK_STATUS first and skips loading when the RT driver is already
+     active; install-qx.sh checks /proc/devices for "qx" and then only starts
+     the QX helper.
+   - Because the QX client discovers the device through a process executable
+     named /data/<6 lowercase letters> holding fd 3, the helper (qxd) is still
+     needed on 04/05.  Run the nb9-hook QX installer once; it detects the
+     built-in device and starts/stops only the helper.
+   - If init_module works on your ROM, prefer the loadable packages: they are
+     updatable and unloadable, and do not require a kernel flash.
+
+ Verified while writing this: both variants configure and link with the NB9/QX
+ symbols present in System.map (nb9_init, qx_init, nb9_dispatch_regs,
+ nb9_entry), the normal out/ and out-droidspaces/ trees are left untouched, and
+ repack-boot.py accepts the resulting Image.gz against the stock template used
+ by 02/03.  The 3 modpost "section mismatch" warnings in each variant are
+ pre-existing MTK platform code (clk_mt6768_scpsys_probe/scp_clks and the
+ exported __init mtk_cpuidle_framework_init), not the NB9/QX drivers: running
+ modpost without -S names only those symbols.

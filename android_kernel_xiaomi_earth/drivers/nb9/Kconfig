@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: MIT
+#
+# Built-in NB9 / QX userspace-ABI drivers.
+#
+# The sources are copied from the sibling nb9-hook repository by
+# scripts/sync-nb9.sh; this directory only carries the Kbuild wiring so a
+# normal (NB9 disabled) build never descends into it.
+
+config NB9_DRIVER
+	bool "NB9 / QX userspace ABI drivers (clean-room)"
+	depends on ARM64
+	default n
+	help
+	  Build the clean-room NB9 (ioctl 601..630, sys_call_table hook) and
+	  QX (char device, ioctl 0x800..0x812) drivers directly into the
+	  kernel.  This removes the need for an external module loader and
+	  the SELinux init_module permission, at the cost of making the
+	  drivers non-unloadable (flash a driverless boot image to remove).
+
+	  The QX family still needs its tiny /data/<six letters> helper so
+	  the userspace client can discover the char device.
+
+	  Experimental: enable only in a dedicated boot image.  If unsure,
+	  say N and use the loadable packages from nb9-hook instead.
