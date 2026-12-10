@@ -8,11 +8,13 @@ It builds the vendor kernel in a throw-away Docker container, verifies that
 `boot.img` that keeps the original ramdisk, DTB and AVB tail. Flashable
 packages are produced for `adb sideload` as well as for fastboot.
 
-Prebuilt `boot.img` and zips are committed under [`output/`](output/), so you do
-not need to build anything to use this kernel, and no GitHub release is needed:
-every file is downloaded straight from the repository. An optional second image
-adds [Droidspaces](https://github.com/ravindu644/Droidspaces-OSS) container
-support.
+Prebuilt `boot.img` and zips are produced under [`output/`](output/) by the
+build (they are not committed: a 64 MiB image per variant does not belong in
+git). `./build.sh image` + `./build.sh defconfig` + `./build.sh build Image.gz`
+recreate them, or press **Run workflow** in Actions and download the artifact;
+pushing a `v*` tag makes the workflow attach them to a GitHub release for you.
+An optional second image adds
+[Droidspaces](https://github.com/ravindu644/Droidspaces-OSS) container support.
 
 > **RT/NB9 (`ioctl 601..630`) or QX (`0x800..0x812`) driver for this kernel?**
 > Prebuilt `.ko` files, one-file installers and APatch module zips live in the
@@ -200,9 +202,22 @@ adb sideload output/main/01-stock-boot.zip
 
 ### Publishing a release (maintainer)
 
-After `scripts/finalize.sh`, `scripts/build-droidspaces-variant.sh` and
-`scripts/build-nb9-variant.sh`, attach every numbered file plus the checksum
-file to a GitHub release:
+You do not need to create a release or upload files by hand: push a `v*` tag
+and the `release` job in `.github/workflows/build.yml` attaches everything the
+run produced (all five boot images/zips that exist, the AnyKernel3 zips,
+`kernel.config`, `kernel.release` and a combined `SHA256SUMS.txt`) to a new
+release.
+
+```sh
+git tag v4.19.325-cip136-st20
+git push origin v4.19.325-cip136-st20
+```
+
+For a release without building 04/05 (much faster), delete the `nb9` job from
+the tag run, or publish the artifacts from a manual run instead.
+
+Locally the same files are produced by `scripts/finalize.sh`,
+`scripts/build-droidspaces-variant.sh` and `scripts/build-nb9-variant.sh`:
 
 ```
 output/main/01-stock-boot.img
@@ -425,20 +440,27 @@ Rollback is always the untouched `output/main/01-stock-boot.img`.
 
 ### GitHub Actions
 
-`.github/workflows/build.yml` builds **both variants automatically** in the
-same Docker pipeline:
+`.github/workflows/build.yml` builds **both base variants automatically** in
+the same Docker pipeline, and the built-in driver images on demand/tags:
 
 | Job | Config | Build tree | Artifact |
 |---|---|---|---|
-| `standard` | `configs/apatch.fragment` | `out/` | `earth-kernel-standard-<run>-<attempt>` |
-| `droidspaces` | + `configs/droidspaces.fragment` | `out-droidspaces/` | `earth-kernel-droidspaces-<run>-<attempt>` |
+| `build` / `standard` | `configs/apatch.fragment` | `out/` | `earth-kernel-standard-<run>-<attempt>` |
+| `build` / `droidspaces` | + `configs/droidspaces.fragment` | `out-droidspaces/` | `earth-kernel-droidspaces-<run>-<attempt>` |
+| `nb9` | base + `configs/nb9.fragment` (`ONLY=04` / `05`) | `out-nb9/`, `out-droidspaces-nb9/` | `earth-kernel-nb9-...` |
+| `release` | attaches every artifact of a `v*` tag | — | GitHub release |
 
-- runs on every push to `master`/`main`, on `v*` tags, and manually
+- `build` runs on every push to `master`/`main`, on `v*` tags, and manually
   (`workflow_dispatch`);
+- `nb9` (04/05) runs on `v*` tags and manual runs only, because a cold run
+  needs one more full kernel compile; it clones
+  [nb9-hook](https://github.com/mahadihasan9/nb9-hook) for the driver sources,
+  and builds the base tree itself when the cache is empty;
 - inputs: `target` (default `Image.gz`), `clean_build` (from scratch),
   `stock_boot_url` (optional);
-- reuses `build.sh`, `finalize.sh`, `make-zip.sh` and
-  `build-droidspaces-variant.sh`, so a CI build and a local build are identical;
+- reuses `build.sh`, `finalize.sh`, `make-zip.sh`,
+  `build-droidspaces-variant.sh` and `build-nb9-variant.sh`, so a CI build and
+  a local build are identical;
 - caches the Docker layers and the build trees, so a rerun continues instead
   of starting over — `clean_build` forces a fresh one;
 - uploads `Image.gz`, `Image`, `kernel.config`, `kernel.release`, whatever

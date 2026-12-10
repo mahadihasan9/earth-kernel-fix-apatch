@@ -305,3 +305,185 @@ jobs:
             cat release/SHA256SUMS.txt 2>/dev/null || echo "artifacts were not produced"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # -------------------------------------------------------------------------
+  # Built-in driver images (04/05).  These link the clean-room NB9/QX drivers
+  # into the kernel, so they need the nb9-hook sources and one of the base
+  # build trees above.  The base tree comes from the cache saved by the
+  # "build" job (same key); if the cache is missing (e.g. clean_build=true)
+  # the base kernel is built here, so the job is self-sufficient.
+  # -------------------------------------------------------------------------
+  nb9:
+    name: ${{ matrix.name }}
+    needs: build
+    # 04/05 take an extra full kernel build in a cold cache; run them on tags
+    # (releases) and on demand instead of on every commit.
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: 04-apatch-nb9
+            only: "04"
+            base: out
+            fragments: configs/apatch.fragment
+          - name: 05-droidspaces-nb9
+            only: "05"
+            base: out-droidspaces
+            fragments: configs/apatch.fragment configs/droidspaces.fragment
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Free disk space
+        run: |
+          set -eux
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+                      /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          sudo docker builder prune -af --filter until=24h || true
+          df -h /
+
+      - name: Restore the base build tree
+        id: kbuild-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ matrix.base }}
+          key: kbuild-${{ matrix.base }}-${{ hashFiles('build.sh', 'Dockerfile', 'docker/**', 'configs/**', 'scripts/**') }}-${{ github.sha }}
+          restore-keys: |
+            kbuild-${{ matrix.base }}-${{ hashFiles('build.sh', 'Dockerfile', 'docker/**', 'configs/**', 'scripts/**') }}-
+            kbuild-${{ matrix.base }}-
+
+      - name: Docker daemon
+        run: |
+          set -eux
+          if ! docker info >/dev/null 2>&1; then
+            sudo service docker start || true
+            for _ in $(seq 1 30); do
+              docker info >/dev/null 2>&1 && break
+              sleep 2
+            done
+          fi
+          docker version
+
+      - name: Set up Docker Buildx
+        continue-on-error: true
+        uses: docker/setup-buildx-action@v3
+
+      - name: Prime the Docker layer cache
+        continue-on-error: true
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: ${{ env.IMAGE }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build the Docker image
+        run: ./build.sh image
+
+      # scripts/sync-nb9.sh copies ../nb9-hook/src into drivers/nb9/src.
+      - name: Fetch the nb9-hook driver sources
+        run: |
+          set -eux
+          git clone --depth 1 https://github.com/mahadihasan9/nb9-hook.git \
+            "$GITHUB_WORKSPACE/../nb9-hook"
+          ls "$GITHUB_WORKSPACE/../nb9-hook/src" | head
+
+      # Self-sufficient: build the base tree when the cache was empty.
+      - name: Ensure the base kernel tree exists
+        env:
+          BASE: ${{ matrix.base }}
+          FRAGMENTS: ${{ matrix.fragments }}
+        run: |
+          set -eux
+          if [ -f "$BASE/arch/arm64/boot/Image.gz" ]; then
+            echo "using restored $BASE tree"
+            exit 0
+          fi
+          echo "no cached $BASE; building it here"
+          OUT="$BASE" ./build.sh defconfig $FRAGMENTS
+          OUT="$BASE" ./build.sh build Image.gz
+
+      - name: Fetch the stock boot template
+        run: |
+          set -eux
+          if [ -z "${STOCK_BOOT_URL:-}" ]; then
+            echo "no STOCK_BOOT_URL set: images will be built without the boot wrapper"
+            exit 0
+          fi
+          mkdir -p output/main
+          curl -fL --retry 3 --retry-delay 5 -o output/main/01-stock-boot.img "$STOCK_BOOT_URL"
+          ls -l output/main/01-stock-boot.img
+
+      - name: Build the driver variant
+        env:
+          ONLY: ${{ matrix.only }}
+        run: |
+          set -eux
+          command -v zip >/dev/null || sudo apt-get install -y zip
+          ONLY="$ONLY" scripts/build-nb9-variant.sh
+
+      - name: Collect artifacts and checksums
+        run: |
+          set -eux
+          mkdir -p release
+          for f in output/apatch/* output/droidspaces/* output/main/* \
+                   output/anykernel3/*.zip; do
+            [ -f "$f" ] || continue
+            case "$f" in
+              *04-apatch-nb9*|*05-droidspaces-nb9*|*01-stock*) cp "$f" "release/$(basename "$f")" ;;
+            esac
+          done
+          if [ -f output/SHA256SUMS.txt ]; then
+            cp output/SHA256SUMS.txt release/SHA256SUMS.txt
+          fi
+          ( cd release && sha256sum ./* > SHA256SUMS.all.txt && cat SHA256SUMS.all.txt )
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: earth-kernel-nb9-${{ matrix.name }}-${{ github.run_number }}-${{ github.run_attempt }}
+          path: release/*
+          retention-days: 30
+          if-no-files-found: error
+
+  # -------------------------------------------------------------------------
+  # Publishing never needs a manual "New release": push a v* tag and this job
+  # attaches every artifact of the run (kernel images, sideload zips,
+  # AnyKernel3 zips, configs, checksums) to the release.
+  # -------------------------------------------------------------------------
+  release:
+    name: Publish release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, nb9]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Merge and checksum
+        run: |
+          set -eux
+          mkdir -p release
+          find artifacts -type f \
+            \( -name '*.img' -o -name '*.zip' -o -name 'Image*' \
+               -o -name 'kernel.config' -o -name 'kernel.release' \) \
+            -print0 | xargs -0 -r -I{} cp -n {} release/
+          ( cd release && rm -f SHA256SUMS.txt && sha256sum ./* > SHA256SUMS.txt && cat SHA256SUMS.txt )
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: release/*
+          generate_release_notes: true
+          fail_on_unmatched_files: false
